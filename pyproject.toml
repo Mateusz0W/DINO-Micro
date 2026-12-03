@@ -13,6 +13,8 @@ dependencies = [
     "torch",
     "torchvision",
     "matplotlib",
+    "jupyter",
+    "ipykernel",
 ]
 
 [tool.setuptools.packages.find]
