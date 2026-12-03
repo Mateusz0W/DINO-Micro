@@ -80,3 +80,6 @@ class SinfNetDataset(Dataset):
         if self.transform is None:
             return image
         return self.transform(image, boxes)
+
+
+# example command: python download_sinfnet.py --datasets protists
