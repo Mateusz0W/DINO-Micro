@@ -7,8 +7,13 @@ name = "dino-micro"
 version = "0.1.0"
 description = "DINO for microorganism image classification"
 readme = "README.md"
-requires-python = ">=3.10"
-dependencies = []
+requires-python = ">=3.11"
+dependencies = [
+    "pillow",
+    "torch",
+    "torchvision",
+    "matplotlib",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
