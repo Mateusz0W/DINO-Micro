@@ -78,8 +78,6 @@ class SinfNetDataset(Dataset):
         with Image.open(path) as image:
             image = image.convert("RGB")
         if self.transform is None:
-            return image
-        return self.transform(image, boxes)
+            return image, ()
+        return self.transform(image, boxes), ()
 
-
-# example command: python download_sinfnet.py --datasets protists

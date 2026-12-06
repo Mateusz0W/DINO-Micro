@@ -135,20 +135,28 @@ class CellMultiCrop:
         self.global_photo = (_photo(blur_p=1.0, solarize_p=0.0), _photo(blur_p=0.1, solarize_p=0.2))
         self.local_photo = _photo(blur_p=0.5, solarize_p=0.0)
 
-    def __call__(self, image: Image.Image, boxes: list[Box] | None = None) -> list[torch.Tensor]:
+    def __call__(self, image: Image.Image, boxes: list[Box] | None = None) -> dict[str, list[torch.Tensor]]:
         if image.mode != "RGB":
             image = image.convert("RGB")
         image_w, image_h = image.size
         usable = _clip_boxes(list(boxes or []), image_w, image_h)
 
-        crops: list[torch.Tensor] = []
+        global_crops: list[torch.Tensor] = []
+        local_crops: list[torch.Tensor] = []
+        
         for photo in self.global_photo:
             window = self._global_window(image_w, image_h, usable)
-            crops.append(self._crop(image, window, self.global_size, photo))
+            global_crops.append(self._crop(image, window, self.global_size, photo))
         for _ in range(self.n_local):
             window = self._local_source(image_w, image_h, usable)
-            crops.append(self._crop(image, window, self.local_size, self.local_photo))
-        return crops
+            local_crops.append(self._crop(image, window, self.local_size, self.local_photo))
+        
+        return {
+            "global_crops": global_crops,
+            "global_crops_teacher": global_crops,
+            "local_crops": local_crops,
+            "offsets": (),
+        }
 
     def _global_window(self, image_w: int, image_h: int, boxes: list[Box]) -> tuple[int, int, int, int]:
         crop_w, crop_h = _size_from_area(image_w, image_h, self.global_scale)
