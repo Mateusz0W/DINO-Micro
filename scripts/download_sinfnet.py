@@ -96,3 +96,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+# example command: python download_sinfnet.py --datasets protists
