@@ -15,6 +15,7 @@ dependencies = [
     "matplotlib",
     "jupyter",
     "ipykernel",
+    "scikit-learn",
 ]
 
 [tool.setuptools.packages.find]
