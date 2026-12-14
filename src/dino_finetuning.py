@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 import numpy as np
 import torch
@@ -104,13 +104,16 @@ def _move_views(batch: dict[str, list[torch.Tensor]], key: str, device: torch.de
     return [view.to(device, non_blocking=True) for view in batch[key]]
 
 
-def collate_multicrop(samples) -> dict[str, list[torch.Tensor]]:
+def collate_multicrop(samples) -> dict[str, list]:
     """Stack each crop position and omit the dataset's duplicate teacher alias."""
     crop_dicts = [sample[0] for sample in samples]
-    return {
+    batch = {
         key: [torch.stack([item[key][view_index] for item in crop_dicts]) for view_index in range(len(crop_dicts[0][key]))]
         for key in ("global_crops", "local_crops")
     }
+    if isinstance(samples[0][1], str):
+        batch["labels"] = [sample[1] for sample in samples]
+    return batch
 
 
 def train_dino(
@@ -122,18 +125,24 @@ def train_dino(
     teacher_temperature: float = 0.04,
     teacher_momentum: float = 0.996,
     center_momentum: float = 0.9,
+    on_epoch_end: Callable[[int, float], None] | None = None,
+    max_batches_per_epoch: int | None = None,
 ) -> list[float]:
     """Train the student on multi-crop batches and update the teacher by EMA."""
     model.to(device)
     history: list[float] = []
-    total_steps = max(epochs * len(loader), 1)
+    steps_per_epoch = len(loader) if max_batches_per_epoch is None else min(len(loader), max_batches_per_epoch)
+    total_steps = max(epochs * steps_per_epoch, 1)
     step = 0
     for epoch in range(epochs):
         model.train()
         model.teacher_backbone.eval()
         model.teacher_head.eval()
         epoch_loss = 0.0
-        for batch in loader:
+        batches_seen = 0
+        for batch_index, batch in enumerate(loader):
+            if max_batches_per_epoch is not None and batch_index >= max_batches_per_epoch:
+                break
             global_views = _move_views(batch, "global_crops", device)
             local_views = _move_views(batch, "local_crops", device)
             with torch.no_grad():
@@ -149,10 +158,13 @@ def train_dino(
             model.update_teacher(float(momentum))
             model.update_center(torch.cat(teacher_logits), center_momentum)
             epoch_loss += float(loss.detach())
+            batches_seen += 1
             step += 1
-        mean_loss = epoch_loss / max(len(loader), 1)
+        mean_loss = epoch_loss / max(batches_seen, 1)
         history.append(mean_loss)
         print(f"Epoch {epoch + 1}/{epochs} | DINO loss: {mean_loss:.4f}")
+        if on_epoch_end is not None:
+            on_epoch_end(epoch + 1, mean_loss)
     return history
 
 
