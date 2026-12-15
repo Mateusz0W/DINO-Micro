@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import math
@@ -38,14 +37,9 @@ def _size_from_area(image_w: int, image_h: int, scale: tuple[float, float]) -> t
 
 
 def _window_covering(
-    image_w: int,
-    image_h: int,
-    crop_w: int,
-    crop_h: int,
-    px: float,
-    py: float,
+    image_w: int, image_h: int, crop_w: int, crop_h: int, px: float, py: float
 ) -> tuple[int, int, int, int]:
-
+    """Losowe okno crop_w x crop_h, które na pewno zawiera piksel (px, py)."""
     crop_w = min(crop_w, image_w)
     crop_h = min(crop_h, image_h)
     ix = min(max(int(math.floor(px)), 0), image_w - 1)
@@ -66,12 +60,7 @@ def _random_window(image_w: int, image_h: int, crop_w: int, crop_h: int) -> tupl
 
 
 def _window_around(
-    image_w: int,
-    image_h: int,
-    crop_w: int,
-    crop_h: int,
-    cx: float,
-    cy: float,
+    image_w: int, image_h: int, crop_w: int, crop_h: int, cx: float, cy: float
 ) -> tuple[int, int, int, int]:
     crop_w = min(max(crop_w, 2), image_w)
     crop_h = min(max(crop_h, 2), image_h)
@@ -95,31 +84,44 @@ def _local_window(image_w: int, image_h: int, box: Box) -> tuple[int, int, int, 
     return _window_around(image_w, image_h, crop_w, crop_h, cx, cy)
 
 
-def _photo(blur_p: float, solarize_p: float) -> transforms.Compose:
-    steps: list = [
-        transforms.RandomHorizontalFlip(p=0.5),
-        transforms.RandomApply(
-            [transforms.ColorJitter(brightness=0.4, contrast=0.4, saturation=0.2, hue=0.1)],
-            p=0.8,
-        ),
-        transforms.RandomGrayscale(p=0.2),
-        transforms.RandomApply(
-            [transforms.GaussianBlur(kernel_size=9, sigma=(0.1, 2.0))],
-            p=blur_p,
-        ),
-    ]
-    if solarize_p:
-        steps.append(transforms.RandomSolarize(threshold=128, p=solarize_p))
-    steps.extend(
-        [
-            transforms.ToTensor(),
-            transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
+class RandomRot90:
+    """Losowa rotacja o 0/90/180/270 stopni (mikroskopia jest niezmiennicza na obrót)."""
+
+    def __call__(self, img: Image.Image) -> Image.Image:
+        k = random.randint(0, 3)
+        return img if k == 0 else img.rotate(90 * k, expand=True)
+
+
+def _photo(blur_p: float, geometric: bool = True) -> transforms.Compose:
+    """Augmentacje fotometryczne dopasowane do mikroskopii w jasnym polu.
+
+    Zmiany względem v1:
+      * + RandomVerticalFlip i RandomRot90 (pełna grupa D4),
+      * - RandomSolarize (brak sensu fizycznego dla obrazów mikroskopowych),
+      * hue 0.1 -> 0.02 (kolor bywa cechą dyskryminującą: chloroplasty, barwniki),
+      * RandomGrayscale 0.2 -> 0.1.
+    """
+    steps: list = []
+    if geometric:
+        steps += [
+            transforms.RandomHorizontalFlip(p=0.5),
+            transforms.RandomVerticalFlip(p=0.5),
+            RandomRot90(),
         ]
-    )
+    steps += [
+        transforms.RandomApply(
+            [transforms.ColorJitter(brightness=0.4, contrast=0.4, saturation=0.2, hue=0.02)], p=0.8
+        ),
+        transforms.RandomGrayscale(p=0.1),
+        transforms.RandomApply([transforms.GaussianBlur(kernel_size=9, sigma=(0.1, 2.0))], p=blur_p),
+        transforms.ToTensor(),
+        transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
+    ]
     return transforms.Compose(steps)
 
 
 class CellMultiCrop:
+    """Multi-crop świadomy adnotacji: crop-y globalne/lokalne obejmują ten sam obiekt (box)."""
 
     def __init__(
         self,
@@ -132,8 +134,8 @@ class CellMultiCrop:
         self.local_size = local_size
         self.n_local = n_local
         self.global_scale = global_scale
-        self.global_photo = (_photo(blur_p=1.0, solarize_p=0.0), _photo(blur_p=0.1, solarize_p=0.2))
-        self.local_photo = _photo(blur_p=0.5, solarize_p=0.0)
+        self.global_photo = (_photo(blur_p=1.0), _photo(blur_p=0.1))
+        self.local_photo = _photo(blur_p=0.5)
 
     def __call__(self, image: Image.Image, boxes: list[Box] | None = None) -> dict[str, list[torch.Tensor]]:
         if image.mode != "RGB":
@@ -143,14 +145,13 @@ class CellMultiCrop:
 
         global_crops: list[torch.Tensor] = []
         local_crops: list[torch.Tensor] = []
-        
         for photo in self.global_photo:
             window = self._global_window(image_w, image_h, usable)
             global_crops.append(self._crop(image, window, self.global_size, photo))
         for _ in range(self.n_local):
             window = self._local_source(image_w, image_h, usable)
             local_crops.append(self._crop(image, window, self.local_size, self.local_photo))
-        
+
         return {
             "global_crops": global_crops,
             "global_crops_teacher": global_crops,
